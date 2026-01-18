@@ -2,11 +2,7 @@ module mas-scheduler
 
 go 1.23
 
-require (
-	k8s.io/api v0.28.4
-	k8s.io/apimachinery v0.28.4
-	k8s.io/kubernetes v1.28.4
-)
+require k8s.io/kubernetes v1.28.4
 
 require (
 	github.com/Azure/go-ansiterm v0.0.0-20210617225240-d185dfc1b5a1 // indirect
@@ -96,7 +92,9 @@ require (
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
+	k8s.io/api v0.28.4 // indirect
 	k8s.io/apiextensions-apiserver v0.0.0 // indirect
+	k8s.io/apimachinery v0.28.4 // indirect
 	k8s.io/apiserver v0.28.4 // indirect
 	k8s.io/client-go v0.28.4 // indirect
 	k8s.io/cloud-provider v0.0.0 // indirect
