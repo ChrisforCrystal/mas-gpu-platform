@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mas-webhook
+  namespace: kube-system
+  labels:
+    app: mas-webhook
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mas-webhook
+  template:
+    metadata:
+      labels:
+        app: mas-webhook
+    spec:
+      containers:
+        - name: webhook
+          image: mas-gpu-scheduler/webhook:latest
+          imagePullPolicy: IfNotPresent
+          command:
+            - /usr/bin/webhook-server
+            - --tls-cert-file=/etc/webhook/certs/tls.crt
+            - --tls-private-key-file=/etc/webhook/certs/tls.key
+          ports:
+            - containerPort: 8443
+          volumeMounts:
+            - name: webhook-certs
+              mountPath: /etc/webhook/certs
+              readOnly: true
+      volumes:
+        - name: webhook-certs
+          secret:
+            secretName: mas-webhook-certs
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mas-webhook-svc
+  namespace: kube-system
+  labels:
+    app: mas-webhook
+spec:
+  ports:
+    - port: 443
+      targetPort: 8443
+  selector:
+    app: mas-webhook

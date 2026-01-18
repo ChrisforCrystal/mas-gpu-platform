@@ -1,0 +1,67 @@
+apiVersion: leaderworkerset.x-k8s.io/v1
+kind: LeaderWorkerSet
+metadata:
+  name: super-ai-training
+  labels:
+    # [关键连接点]
+    # 这一行 Label 把当前任务通过 "team-a-queue" 这个窗口，挂到了 Kueue 系统上。
+    # Kueue 的控制器会监听带有这个 Label 的 CRD (LeaderWorkerSet)，并接管它的启动流程。
+    # 如果没这个 Label，Kueue 就完全不理会这个任务，LWS Controller 就会直接创建 Pod。
+    kueue.x-k8s.io/queue-name: team-a-queue # Submit to Kueue
+spec:
+  replicas: 1 # [A] 副本数：1 个组 (LeaderWorkerSet)
+  leaderWorkerTemplate:
+    size: 2 # [B] 组大小：每个组包含 2 个 Pod (通常是 1 Leader + 1 Worker)
+    restartPolicy: RecreateGroupOnPodRestart
+    leaderTemplate:
+      metadata:
+        labels:
+          role: leader
+      spec:
+        schedulerName: mas-scheduler # Use our Custom Scheduler (or Volcano)
+        containers:
+          - name: training-container
+            image: busybox
+            command:
+              [
+                "sh",
+                "-c",
+                "echo 'Leader Training...'; env | grep MOCK_GPU; sleep 3600",
+              ]
+            resources:
+              limits:
+                # [C1] Leader 消耗：1 个 Mock GPU
+                # Kueue 会读取这个值。
+                mas.com/mock-gpu: 1 # Request 1 Mock GPU
+    workerTemplate:
+      metadata:
+        labels:
+          role: worker
+      spec:
+        # [关键调度配置]
+        # 指定调度器名称。
+        # 1. 告诉 K8s 默认调度器 (default-scheduler)："这个 Pod 你别管，不是你负责的"。
+        # 2. 告诉我们的调度器 (mas-scheduler)："这个 Pod 是给你的，请你负责把它调度到合适的节点"。
+        # 如果不写这行，K8s 就会用默认逻辑调度，那就不会用到我们的 BinPacking 策略了。
+        schedulerName: mas-scheduler
+        containers:
+          - name: training-container
+            image: busybox
+            command:
+              [
+                "sh",
+                "-c",
+                "echo 'Worker Training...'; env | grep MOCK_GPU; sleep 3600",
+              ]
+            resources:
+              limits:
+                # [C2] Worker 消耗：1 个 Mock GPU
+                # 注意：Worker 数量 = size(2) - Leader(1) = 1 个
+                mas.com/mock-gpu: 1 # Request 1 Mock GPU
+
+
+    # [Kueue 计算公式]
+    # 总消耗 = Replicas[1] * ( Leader[1] + Worker[1] )
+    #       = 1 * (1 + 1)
+    #       = 2 Mock GPUs
+    # 所以 Kueue 知道你需要 2 个 GPU，如果配额不够(比如只有1个)，它就会让你排队。

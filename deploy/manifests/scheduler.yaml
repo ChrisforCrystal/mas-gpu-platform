@@ -1,0 +1,64 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mas-scheduler
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mas-scheduler
+subjects:
+  - kind: ServiceAccount
+    name: mas-scheduler
+    namespace: kube-system
+roleRef:
+  kind: ClusterRole
+  # name: system:kube-scheduler
+  name: cluster-admin # [FIX] Give full permissions to verify networking/RBAC logic
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mas-scheduler-config
+  namespace: kube-system
+data:
+  scheduler-config.yaml: |
+    apiVersion: kubescheduler.config.k8s.io/v1
+    kind: KubeSchedulerConfiguration
+    leaderElection:
+      leaderElect: false # [FIX] Conflict with default scheduler lock
+    profiles:
+      - schedulerName: mas-scheduler
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mas-scheduler
+  namespace: kube-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      component: mas-scheduler
+  template:
+    metadata:
+      labels:
+        component: mas-scheduler
+    spec:
+      serviceAccountName: mas-scheduler
+      containers:
+        - name: scheduler
+          image: mas-gpu-scheduler/scheduler:latest
+          imagePullPolicy: IfNotPresent
+          command:
+            - /usr/bin/custom-scheduler
+            - --config=/etc/kubernetes/scheduler-config.yaml
+          volumeMounts:
+            - name: config
+              mountPath: /etc/kubernetes
+      volumes:
+        - name: config
+          configMap:
+            name: mas-scheduler-config

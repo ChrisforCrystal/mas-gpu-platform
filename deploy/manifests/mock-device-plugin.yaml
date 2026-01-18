@@ -1,0 +1,27 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: mock-gpu-device-plugin
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      name: mock-gpu-device-plugin
+  template:
+    metadata:
+      labels:
+        name: mock-gpu-device-plugin
+    spec:
+      containers:
+        - name: mock-gpu-device-plugin
+          image: mas-gpu-scheduler/mock-device-plugin:latest
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: device-plugin
+              mountPath: /var/lib/kubelet/device-plugins
+      volumes:
+        - name: device-plugin
+          hostPath:
+            path: /var/lib/kubelet/device-plugins

@@ -1,0 +1,110 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/kubernetes/cmd/kube-scheduler/app"
+	"k8s.io/kubernetes/pkg/scheduler/framework"
+)
+
+const (
+    // Name is the name of the plugin.
+    Name = "GPUBinPacking"
+    // MockGPUNamespace is resource name
+    MockGPUNamespace = "mas.com/mock-gpu"
+)
+
+type GPUBinPacking struct {
+    handle framework.Handle
+}
+
+var _ framework.ScorePlugin = &GPUBinPacking{}
+
+func NewPlugin(ctx context.Context, obj runtime.Object, h framework.Handle) (framework.Plugin, error) {
+    return &GPUBinPacking{handle: h}, nil
+}
+
+func (pl *GPUBinPacking) Name() string { return Name }
+
+func (pl *GPUBinPacking) Score(ctx context.Context, state *framework.CycleState, pod *v1.Pod, nodeName string) (int64, *framework.Status) {
+    nodeInfo, err := pl.handle.SnapshotSharedLister().NodeInfos().Get(nodeName)
+    if err != nil {
+        return 0, framework.NewStatus(framework.Error, fmt.Sprintf("getting node %q: %v", nodeName, err))
+    }
+
+    // Check if Pod requests GPU
+	requestedGPU := int64(0)
+	for _, container := range pod.Spec.Containers {
+		if val, ok := container.Resources.Requests[v1.ResourceName(MockGPUNamespace)]; ok {
+			requestedGPU += val.Value()
+		}
+	}
+	if requestedGPU == 0 {
+		return 0, nil
+	}
+
+    // Count allocated
+	allocatedGPU := int64(0)
+	for _, p := range nodeInfo.Pods {
+		for _, container := range p.Pod.Spec.Containers {
+			if val, ok := container.Resources.Requests[v1.ResourceName(MockGPUNamespace)]; ok {
+				allocatedGPU += val.Value()
+			}
+		}
+	}
+
+    // Count capacity capacityGPU
+    if nodeInfo.Node() == nil {
+         return 0, nil
+    }
+
+	capacityGPU := int64(0)
+    if val, ok := nodeInfo.Node().Status.Allocatable[v1.ResourceName(MockGPUNamespace)]; ok {
+        capacityGPU = val.Value()
+    }
+
+	if capacityGPU == 0 {
+		return 0, nil // No GPU on node
+	}
+
+    // --- Agent Feedback Integration ---
+    // Check Node Label for Real Load (Feedback from Agent)
+    // "mas.com/gpu-load": "low" | "high"
+    loadCorrection := int64(0)
+    if val, ok := nodeInfo.Node().Labels["mas.com/gpu-load"]; ok {
+        if val == "low" {
+            loadCorrection = 20 // Bonus for low load
+        } else if val == "high" {
+            loadCorrection = -50 // Penalty for high load
+        }
+    }
+
+    // Score = (Allocated / Capacity) * 100 + Correction
+	score := int64(100 * float64(allocatedGPU) / float64(capacityGPU))
+    score += loadCorrection
+    
+    // Normalize (0-100)
+    if score < 0 { score = 0 }
+    if score > 100 { score = 100 }
+    
+	return score, nil
+}
+
+func (pl *GPUBinPacking) ScoreExtensions() framework.ScoreExtensions { return nil }
+
+func main() {
+    command := app.NewSchedulerCommand(
+        // We use function literal to force type match
+        app.WithPlugin(Name, func(ctx context.Context, obj runtime.Object, h framework.Handle) (framework.Plugin, error) {
+             return NewPlugin(ctx, obj, h)
+        }),
+    )
+
+    if err := command.Execute(); err != nil {
+        os.Exit(1)
+    }
+}

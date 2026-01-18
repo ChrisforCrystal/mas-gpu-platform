@@ -1,0 +1,19 @@
+apiVersion: batch.volcano.sh/v1alpha1
+kind: Job
+metadata:
+  name: gang-job-demo
+spec:
+  minAvailable: 2
+  schedulerName: volcano
+  queue: default
+  tasks:
+    - replicas: 2
+      name: worker
+      template:
+        spec:
+          containers:
+            - image: alpine:latest
+              command:
+                ["/bin/sh", "-c", "echo 'Hello from Gang Worker'; sleep 30"]
+              name: alpine
+          restartPolicy: OnFailure

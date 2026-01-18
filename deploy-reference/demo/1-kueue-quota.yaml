@@ -1,0 +1,43 @@
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ResourceFlavor
+metadata:
+  name: default-flavor
+# ResourceFlavor: 资源风味/变体
+# 用于定义资源的属性，例如 "spot" (抢占式) vs "on-demand" (按需)，或者 "T4" vs "A100"。
+# 这里我们定义一个默认风味。
+
+---
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ClusterQueue
+metadata:
+  name: cluster-queue
+spec:
+  # namespaceSelector: {} 表示匹配所有 Namespace 的请求
+  namespaceSelector: {}
+  resourceGroups:
+    - coveredResources: ["mas.com/mock-gpu", "cpu", "memory"]
+      flavors:
+        - name: default-flavor
+          resources:
+            # [核心配额配置]
+            # 这里限制了整个集群（或者绑定到这个 Queue 的所有租户）
+            # 最多只能使用 8 个 Mock GPU。
+            # 如果提交的任务超过这个数，多余的任务会在 Kueue 中排队 (Pending)，
+            # 而不会创建 Pod 导致 Pending，从而避免占用 K8s 调度器资源。
+            - name: "mas.com/mock-gpu"
+              nominalQuota: 8 # Total 8 Mock GPUs in cluster
+            - name: "cpu"
+              nominalQuota: 100
+            - name: "memory"
+              nominalQuota: 100Gi
+---
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: LocalQueue
+metadata:
+  namespace: default
+  name: team-a-queue
+spec:
+  # 指向后端真正的配额池 (ClusterQueue)
+  # 用户在 default 命名空间提交 Job 时，指定这个 LocalQueue，
+  # 实际上是消耗 cluster-queue 定义的配额。
+  clusterQueue: cluster-queue

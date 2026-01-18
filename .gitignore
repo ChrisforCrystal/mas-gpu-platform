@@ -1,0 +1,44 @@
+# Binaries
+/mock-device-plugin
+/mas-webhook
+/custom-scheduler
+/scheduler
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary, builtin tools
+*.test
+*.prof
+
+# Output directory (custom)
+/bin/
+/dist/
+/out/
+/build/_output/
+
+# Logs
+*.log
+
+# Dependency directories (often used in local vendor builds)
+/vendor/
+
+# OS Specifics
+.DS_Store
+Thumbs.db
+
+# IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Kubeconfig/Secrets (Safety)
+*.kubeconfig
+config
+secrets/
+tls.crt
+tls.key
