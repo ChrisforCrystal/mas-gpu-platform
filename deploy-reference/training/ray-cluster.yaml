@@ -1,0 +1,65 @@
+apiVersion: ray.io/v1
+kind: RayCluster
+metadata:
+  name: ray-gpu-cluster
+spec:
+  headGroupSpec:
+    rayStartParams:
+      dashboard-host: "0.0.0.0"
+    template:
+      spec:
+        containers:
+          - name: ray-head
+            image: rayproject/ray:2.9.0-py39-gpu
+            resources:
+              limits:
+                cpu: 2
+                memory: 8Gi
+  workerGroupSpecs:
+    # [架构师批注]: 异构资源池 (Heterogeneous Worker Groups)
+    # 这展示了 Ray 的核心能力：它能把不同型号的显卡 (L4 和 A100) 统一纳管。
+    # 对上层 Python 代码来说，它们只是带有不同标签的资源而已 (e.g. @ray.remote(resources={"A100": 1}))。
+
+    # 资源池 A: 推理组 (Inference)
+    # 使用便宜的 L4 GPU，适合做生图、小模型推理。
+    - groupName: gpu-group-l4
+      replicas: 2
+      # [核心配置 1]: 逻辑层胶水
+      rayStartParams:
+        resources: '"{\"L4\": 1}"'
+      template:
+        spec:
+          # [核心配置 3]: 指定调度器 (Volcano/MAS)
+          # 只有加上这行，Volcano 才会接管这个 Pod，帮我们做 Gang Scheduling 或 Binpacking。
+          schedulerName: mas-scheduler
+          # [核心配置 2]: 物理层锚点 (Node Affinity)
+          nodeSelector:
+            accelerator: nvidia-l4 # 假设这是云厂商打的节点标签
+          containers:
+            - name: ray-worker
+              image: rayproject/ray:2.9.0-py39-gpu
+              resources:
+                limits:
+                  nvidia.com/gpu: 1
+                  memory: 16Gi
+
+    # 资源池 B: 训练组 (Training)
+    # 使用昂贵的 A100 GPU (8卡互联)，专门用来跑大模型训练。
+    - groupName: gpu-group-a100
+      replicas: 1
+      rayStartParams:
+        resources: '"{\"A100\": 1}"'
+      template:
+        spec:
+          # 同样，指定 MAS 调度器
+          schedulerName: mas-scheduler
+          # 同样，强制锚定到 A100 物理机
+          nodeSelector:
+            accelerator: nvidia-tesla-a100
+          containers:
+            - name: ray-worker
+              image: rayproject/ray:2.9.0-py39-gpu
+              resources:
+                limits:
+                  nvidia.com/gpu: 8
+                  memory: 500Gi

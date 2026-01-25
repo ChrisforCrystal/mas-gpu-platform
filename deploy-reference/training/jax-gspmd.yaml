@@ -1,0 +1,49 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: jax-gspmd-training
+  labels:
+    app: gspmd-demo
+spec:
+  template:
+    metadata:
+      annotations:
+        # [架构师批注]: JAX 在 TPU/GPU 上运行时利用 XLA (加速线性代数) 编译器。
+        # XLA 要求一整块连续的计算设备来组成一个 "Pod Slice" (切片)。
+        # 因此，这里必须强制使用 Gang Scheduling (Volcano 帮派调度)，
+        # 意思是：要么 8 张卡一起给它，要么一张别给，绝对不允许只给一半。
+        batch.volcano.sh/job-name: jax-gspmd-training
+        batch.volcano.sh/queue-name: research-queue
+    spec:
+      containers:
+        - name: jax-worker
+          image: google/jax:latest
+          command: ["python", "train.py"]
+          env:
+            - name: XLA_FLAGS
+              value: "--xla_gpu_cuda_data_dir=/usr/local/cuda"
+          resources:
+            limits:
+              nvidia.com/gpu: 8 # Full Node (TP=8)
+      # 下面是在容器内运行的 JAX 代码逻辑模拟 (GSPMD 核心):
+      # ---------------------------------------------------
+      # import jax
+      # from jax.sharding import Mesh, PartitionSpec, NamedSharding
+      #
+      # # 1. 定义全局设备网格 (Global Mesh)
+      # # 假设我们拿到了 8 张卡，我们把它看作一个二维网格。
+      # devices = jax.devices()
+      # mesh = Mesh(devices, axis_names=('data', 'model'))
+      #
+      # # 2. 声明张量的切分方式 (Sharding Annotation)
+      # # 这就是 JAX 最神奇的地方：你只管定义“你想怎么切”，而不是“怎么传数据”。
+      # # 下面这句话的意思是：
+      # # "把这个 Tensor 的第一个维度按 'model' (TP) 轴切开，第二个维度按 'data' (DP) 轴切开"
+      # sharding = NamedSharding(mesh, PartitionSpec('model', 'data'))
+      #
+      # # 3. XLA 编译器的魔法 (Compiler Magic)
+      # # 当你拿着这个切好的 Tensor 去做矩阵乘法时，XLA 编译器会自动分析出：
+      # # "哦，这里需要插入一个 AllReduce，那里需要一个 AllGather"。
+      # # 程序员完全不需要手写任何通信代码 (ncclAllReduce)，全自动生成！
+      # ---------------------------------------------------
+      restartPolicy: Never

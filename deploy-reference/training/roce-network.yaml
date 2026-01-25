@@ -1,0 +1,24 @@
+apiVersion: "k8s.cni.cncf.io/v1"
+kind: NetworkAttachmentDefinition
+metadata:
+  name: rdma-roce-v2
+  namespace: training
+spec:
+  config: '{
+    "cniVersion": "0.3.1",
+    "type": "macvlan",
+    "master": "eth1",
+    "mode": "bridge",
+    "ipam": {
+    "type": "whereabouts",
+    "range": "192.168.100.0/24",
+    "exclude": [
+    "192.168.100.0/26"
+    ]
+    }
+    }'
+---
+# Why this matters for the Architect:
+# 1. "master": "eth1" -> This must support RoCE (e.g. Mellanox ConnectX-6).
+# 2. "macvlan" -> Bypass the detailed software bridge (like Linux Bridge) for lower latency.
+# 3. RDMA Applications (NCCL) will specifically look for this interface to build the IB Verbs connection.

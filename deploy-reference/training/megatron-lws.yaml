@@ -1,0 +1,75 @@
+apiVersion: leaderworkerset.x-k8s.io/v1
+kind: LeaderWorkerSet
+metadata:
+  name: llama3-70b-training
+  annotations:
+    # [架构师批注]: 核心拓扑映射 (Topology Mapping)
+    # -----------------------------------------------------------------
+    # TP (Tensor Parallel, 张量并行) = 8.
+    # 意味着我们将每个矩阵运算拆分到 8 个 GPU 上同时进行。
+    # 警告: TP 产生的通信量极巨大 (AllReduce)。
+    # 约束: 我们必须强制这 8 个 Pod 跑在同一台物理机上 (Same Node)，以利用 NVLink 高速互联 (900GB/s)。
+    # -----------------------------------------------------------------
+    mas.com/tp-size: "8"
+
+    # DP (Data Parallel, 数据并行) = 4.
+    # 意味着我们有 4 组这样的节点 (4 Nodes * 8 Cards = 32 GPUs Total)。
+    # 组间通信 (Node-to-Node) 使用 RoCE (RDMA) 网络。
+    mas.com/dp-size: "4"
+spec:
+  replicas: 4 # 副本数 = 4 组 (Nodes)。 4 Nodes * 8 GPUs/Node = 32 GPUs 总计。
+  leaderWorkerTemplate:
+    size: 8 # 1 Leader + 7 Workers = 8 Pods per Group (正好对应 TP=8 的物理约束)
+    restartPolicy: RecreateGroupOnPodRestart # 容错策略: 任何一个 Pod 挂了，整组 (8卡) 重启，保证状态一致性。
+    leaderTemplate:
+      metadata:
+        labels:
+          role: leader
+          mas.com/topology-group: "node-0" # 逻辑分组标签
+      spec:
+        # [LWS 独占放置]: 强制该组内的所有 8 个 Pod 调度到同一个 Node 上。
+        # 这是为了确保 TP 通信走的是 NVLink 而不是以太网。
+        affinity:
+          podAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - labelSelector:
+                  matchExpressions:
+                    - key: leaderworkerset.x-k8s.io/name
+                      operator: In
+                      values:
+                        - llama3-70b-training
+                topologyKey: kubernetes.io/hostname
+        containers:
+          - name: megatron
+            image: nvcr.io/nvidia/megatron-lm:23.05
+            env:
+              - name: MASTER_ADDR
+                value: "llama3-70b-training" # Leader 的 Service Name
+              - name: WORLD_SIZE
+                value: "32" # 全局 GPU 总数
+            resources:
+              limits:
+                nvidia.com/gpu: "1"
+                # [关键]: 声明 RDMA 网卡资源
+                # 这允许 Pod 直接通过 SR-IOV 或 MacVlan 访问物理 RDMA 硬件，绕过内核协议栈。
+                rdma/hca: "1"
+    workerTemplate:
+      spec:
+        affinity:
+          podAffinity:
+            # Worker 也必须紧跟 Leader 在同一台机器上
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - labelSelector:
+                  matchExpressions:
+                    - key: leaderworkerset.x-k8s.io/name
+                      operator: In
+                      values:
+                        - llama3-70b-training
+                topologyKey: kubernetes.io/hostname
+        containers:
+          - name: megatron
+            image: nvcr.io/nvidia/megatron-lm:23.05
+            resources:
+              limits:
+                nvidia.com/gpu: "1"
+                rdma/hca: "1"

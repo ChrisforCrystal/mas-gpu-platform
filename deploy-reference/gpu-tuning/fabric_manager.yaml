@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nvidia-fabricmanager
+  namespace: kube-system
+  labels:
+    app: nvidia-fabricmanager
+spec:
+  selector:
+    matchLabels:
+      app: nvidia-fabricmanager
+  template:
+    metadata:
+      labels:
+        app: nvidia-fabricmanager
+    spec:
+      nodeSelector:
+        # Only run on nodes with NVSwitch (e.g., A100/H100/H800 8-GPU nodes)
+        nvidia.com/gpu.product: "NVIDIA-A100-SXM4-80GB"
+      tolerations:
+        - key: "nvidia.com/gpu"
+          operator: "Exists"
+          effect: "NoSchedule"
+      hostNetwork: true
+      containers:
+        - name: fabricmanager
+          image: nvcr.io/nvidia/fabricmanager:535.104.05
+          command:
+            [
+              "/usr/bin/nv-fabricmanager",
+              "-c",
+              "/usr/share/nvidia/nv-fabricmanager/nv-fabricmanager.conf",
+            ]
+          securityContext:
+            privileged: true # Requires hardware access
+          volumeMounts:
+            - name: run-nvidia
+              mountPath: /run/nvidia
+      volumes:
+        - name: run-nvidia
+          hostPath:
+            path: /run/nvidia

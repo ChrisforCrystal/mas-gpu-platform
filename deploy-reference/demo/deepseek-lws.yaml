@@ -1,0 +1,56 @@
+apiVersion: leaderworkerset.x-k8s.io/v1
+kind: LeaderWorkerSet
+metadata:
+  name: deepseek-inference
+  labels:
+    app: deepseek
+spec:
+  replicas: 1 # 部署 1 套这样的推理集群
+  leaderWorkerTemplate:
+    size: 4 # 1 Head + 3 Workers = 4 Pods 组成一个 "推理单元"
+    restartPolicy: RecreateGroupOnPodRestart # 任何一个节点挂了，为了保证显存状态一致，整组重启
+
+    # Leader (Head Node) - 负责 HTTP 接口和路由分发
+    # 类似于 "大脑" 或 "前台"，通常不需要 GPU，只负责收发请求。
+    leaderTemplate:
+      metadata:
+        labels:
+          role: leader
+          mas.com/role: head
+      spec:
+        schedulerName: mas-scheduler # 使用我们自研的 MAS 调度器
+        containers:
+          - name: head
+            image: deepseek-ai/head:latest
+            env:
+              - name: WORLD_SIZE
+                value: "4" # 告诉 Head 后面有 3 个兄弟
+            resources:
+              requests:
+                cpu: "4" # Head 不需要 GPU
+                memory: "16Gi"
+            ports:
+              - containerPort: 8080
+                name: http
+
+    # Worker (Compute Nodes) - 负责真正的矩阵计算 (MoE)
+    # 类似于 "肌肉"，需要满血 GPU。
+    workerTemplate:
+      metadata:
+        labels:
+          role: worker
+          mas.com/role: worker
+      spec:
+        schedulerName: mas-scheduler
+        containers:
+          - name: worker
+            image: deepseek-ai/worker:latest
+            env:
+              - name: MASTER_ADDR
+                value: "deepseek-inference" # LWS 自动为 Leader 创建的 DNS 域名，方便 Worker 找到大脑
+            resources:
+              limits:
+                # [核心]: 申请整整 8 张卡 (通常是一台 H800 整机)
+                # DeepSeek MoE 模型巨大，通常需要 TP+PP 跨节点部署。
+                # 这里意味着 1个 Head 指挥 3台 8卡满配机器 (共24卡) 进行协同推理。
+                nvidia.com/gpu: "8"
